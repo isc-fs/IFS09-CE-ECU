@@ -46,9 +46,16 @@ CtrlOutput Controller::step(const CtrlInputs& in, uint32_t now_ms) noexcept {
     // Mechanical braking coincident with APPS is intentionally allowed (left-foot braking /
     // trail braking without cutting tractive power).
 
-    // T.11.8.9 APPS disagreement, honouring the 100 ms persistence window.
+    // T.11.8.9 APPS disagreement & out-of-range high (short-to-VCC) check,
+    // honouring the 100 ms persistence window.
+    constexpr uint32_t AppsOorHighMargin = 300u;
+    const bool apps1_oor_high = (in.cal.apps1_max > in.cal.apps1_min) &&
+                                (in.apps1_raw > static_cast<uint32_t>(in.cal.apps1_max) + AppsOorHighMargin);
+    const bool apps2_oor_high = (in.cal.apps2_max > in.cal.apps2_min) &&
+                                (in.apps2_raw > static_cast<uint32_t>(in.cal.apps2_max) + AppsOorHighMargin);
     const int diff = static_cast<int>(a1) - static_cast<int>(a2);
-    const bool disagree = (diff < 0 ? -diff : diff) > static_cast<int>(AppsDisagreePct);
+    const bool disagree = apps1_oor_high || apps2_oor_high ||
+                          ((diff < 0 ? -diff : diff) > static_cast<int>(AppsDisagreePct));
     if (disagree) {
         if (!apps_disagree_active_) {
             apps_disagree_active_ = true;
