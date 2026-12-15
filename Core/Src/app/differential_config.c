@@ -87,7 +87,7 @@ DiffConfig diff_config_get_default(void) {
     /* Timeout and debouncing */
     cfg.timeouts.imu_timeout_ms           = 50;
     cfg.timeouts.steer_timeout_ms         = 100;
-    cfg.timeouts.inverter_timeout_ms      = 100;
+    cfg.timeouts.inverter_timeout_ms      = 150;
     cfg.timeouts.mode_debounce_ms         = 150;
 
     /* CAN identification and addressing */
@@ -102,6 +102,9 @@ DiffConfig diff_config_get_default(void) {
     cfg.can.dti_pkt_telemetry_erpm        = 0x20;
     cfg.can.dti_pkt_telemetry_current     = 0x21;
     cfg.can.dti_pkt_telemetry_temp        = 0x22;
+    cfg.can.dti_pkt_telemetry_motor_curr  = 0x23;
+    cfg.can.dti_pkt_telemetry_status      = 0x24;
+    cfg.can.dti_pkt_telemetry_overview    = 0x29;
 
     return cfg;
 }

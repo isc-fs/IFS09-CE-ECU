@@ -3410,20 +3410,46 @@ static void test_electronic_differential() {
     CHECK(cmd_dlc == 8, "DTI command DLC == 8");
     CHECK(cmd_data[0] == 0x00 && cmd_data[1] == 0xFE, "DTI AC current scaled *10 big-endian (254)");
 
-    // DTI Packet 0x20 ERPM telemetry parsing
+    // DTI Packet 0x20 Motion telemetry parsing (V27)
     uint32_t fb_id = (0x20u << 5) | 1u;
-    uint8_t fb_data[8] = { 0x00, 0x00, 0x24, 0x5E, 0x00, 0x71, 0x01, 0x86 };
+    uint8_t fb_data[8] = { 0x00, 0x00, 0x24, 0x5E, 0x00, 0x71, 0xFF, 0x01 };
     rx_ok = electronic_diff_can_process_rx(&cfg, fb_id, false, fb_data, 8, 3030, &lws, &imu, &inv_l, &inv_r);
     CHECK(rx_ok, "DTI telemetry frame 0x20 processed");
     CHECK(inv_l.erpm == 9310, "ERPM decoded matches manual example 9310");
 
-    // DTI Packet 0x21 AC Current feedback parsing
+    // DTI Packet 0x21 Voltage, current, power (V27: DC V 0.1V, DC I 0.1A, DC P 1W)
     uint32_t curr_id = (0x21u << 5) | 1u;
-    uint8_t curr_data[8] = { 0x01, 0x5E, 0x00, 0x78, 0x00, 0x00, 0x00, 0x00 }; // 350 = 35.0 Apk, 120 = 12.0 A
+    uint8_t curr_data[8] = { 0x13, 0x88, 0x00, 0x78, 0x17, 0x70, 0xFF, 0x02 }; // 500.0 V, 12.0 A, 6000 W
     rx_ok = electronic_diff_can_process_rx(&cfg, curr_id, false, curr_data, 8, 3032, &lws, &imu, &inv_l, &inv_r);
-    CHECK(rx_ok, "DTI current telemetry frame 0x21 processed");
-    CHECK(std::abs(inv_l.ac_current_apk - 35.0f) < 0.1f, "DTI phase current matches 35.0 Apk");
-    CHECK(std::abs(inv_l.dc_current_a - 12.0f) < 0.1f, "DTI DC current matches 12.0 A");
+    CHECK(rx_ok, "DTI V27 voltage/current/power frame 0x21 processed");
+    CHECK(std::abs(inv_l.input_voltage_v - 500.0f) < 0.2f, "DTI V27 DC voltage matches 500.0 V");
+    CHECK(std::abs(inv_l.dc_current_a - 12.0f) < 0.1f, "DTI V27 DC current matches 12.0 A");
+    CHECK(std::abs(inv_l.dc_power_w - 6000.0f) < 1.0f, "DTI V27 DC power matches 6000 W");
+
+    // DTI Packet 0x22 Temperatures (V27: byte 4 is Map version = 27, NOT fault_code)
+    uint32_t temp_id = (0x22u << 5) | 1u;
+    uint8_t temp_data[8] = { 0x01, 0x90, 0x02, 0x58, 27u, 0xFF, 0xFF, 0x03 }; // 40.0 C, 60.0 C, map 27
+    rx_ok = electronic_diff_can_process_rx(&cfg, temp_id, false, temp_data, 8, 3033, &lws, &imu, &inv_l, &inv_r);
+    CHECK(rx_ok, "DTI V27 temperature frame 0x22 processed");
+    CHECK(inv_l.map_version == 27u && inv_l.fault_code == 0u,
+          "DTI V27 byte 4 (map_version=27) does not trigger false fault_code");
+
+    // DTI Packet 0x23 Motor currents (V27: Id, Iq, AC Current @ 4-5, Fault Code @ 6)
+    uint32_t mcurr_id = (0x23u << 5) | 1u;
+    uint8_t mcurr_data[8] = { 0x00, 0x00, 0x01, 0x5E, 0x01, 0x5E, 0x00, 0x04 }; // AC = 35.0 Apk, fault = 0
+    rx_ok = electronic_diff_can_process_rx(&cfg, mcurr_id, false, mcurr_data, 8, 3034, &lws, &imu, &inv_l, &inv_r);
+    CHECK(rx_ok, "DTI V27 motor currents frame 0x23 processed");
+    CHECK(std::abs(inv_l.ac_current_apk - 35.0f) < 0.1f, "DTI V27 AC phase current matches 35.0 Apk");
+
+    // DTI Packet 0x29 Overview (V27 @ 10 ms: Mech RPM, Motor Torque, Avail Torque, Status)
+    uint32_t ov_id = (0x29u << 5) | 1u;
+    uint8_t ov_data[8] = { 0x07, 0xD0, 0x00, 0xFA, 0x01, 0x3C, 0x01, 0x05 }; // 2000 RPM, 25.0 Nm, 31.6 Nm
+    rx_ok = electronic_diff_can_process_rx(&cfg, ov_id, false, ov_data, 8, 3035, &lws, &imu, &inv_l, &inv_r);
+    CHECK(rx_ok, "DTI V27 overview frame 0x29 processed");
+    CHECK(std::abs(inv_l.mech_rpm - 2000.0f) < 1.0f && inv_l.erpm == 8000,
+          "DTI V27 overview decodes mech RPM and ERPM");
+    CHECK(std::abs(inv_l.motor_torque_nm - 25.0f) < 0.1f && std::abs(inv_l.available_torque_nm - 31.6f) < 0.1f,
+          "DTI V27 overview decodes motor and available torque");
 
     // Timeout checking: advance clock past timeout thresholds
     electronic_diff_can_check_timeouts(&cfg, 4000, &lws, &imu, &inv_l, &inv_r);

@@ -119,12 +119,15 @@ typedef struct {
     uint8_t  dti_left_node_id;       /**< Left rear inverter CAN node ID (1) */
     uint8_t  dti_right_node_id;      /**< Right rear inverter CAN node ID (2) */
 
-    /* DTI Packet IDs */
-    uint8_t  dti_pkt_set_current;    /**< 0x01: Set AC Current (Signed int16 * 10 Apk) */
-    uint8_t  dti_pkt_drive_enable;   /**< 0x0C: Drive Enable (0 or 1) */
-    uint8_t  dti_pkt_telemetry_erpm; /**< 0x20: ERPM, Duty, Input Voltage */
-    uint8_t  dti_pkt_telemetry_current; /**< 0x21: AC Current, DC Current */
-    uint8_t  dti_pkt_telemetry_temp; /**< 0x22: Inverter/Motor Temps, Fault Code */
+    /* DTI Packet IDs (FW 7.40 / CAN2 Map V27) */
+    uint8_t  dti_pkt_set_current;         /**< 0x01: Set AC Current (Signed int16 * 10 Apk) */
+    uint8_t  dti_pkt_drive_enable;        /**< 0x0C: Drive Enable (0 or 1) */
+    uint8_t  dti_pkt_telemetry_erpm;      /**< 0x20: Motion - ERPM, Duty */
+    uint8_t  dti_pkt_telemetry_current;   /**< 0x21: Voltage, DC Current, DC Power */
+    uint8_t  dti_pkt_telemetry_temp;      /**< 0x22: Inverter/Motor Temps, Map Version (27) */
+    uint8_t  dti_pkt_telemetry_motor_curr;/**< 0x23: Id, Iq, AC Current, Fault Code */
+    uint8_t  dti_pkt_telemetry_status;    /**< 0x24: Inputs, Drive Enable, Limit Bits, Fault Code */
+    uint8_t  dti_pkt_telemetry_overview;  /**< 0x29: Overview - Mech RPM, Torque, Avail Torque, Status */
 } DiffCanConfig;
 
 /**
