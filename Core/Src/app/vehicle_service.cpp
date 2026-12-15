@@ -155,22 +155,26 @@ bool VehicleService::update_from_frame(const CanFrame& f) noexcept {
 
     const bool is_lws_id = (!f.extended && (f.id == 0x2B0u || f.id == 0x0C0u || f.id == diff_cfg.can.lws_can_id));
     const bool is_imu_id = (!f.extended && (f.id == 0x201u || f.id == diff_cfg.can.imu_can_id));
-    const bool is_dti_eligible = is_inv_bus;
+    const bool is_dti_eligible = is_inv_bus && (f.id != config::InvRxStateId);
 
     if ((is_inv_bus || is_acu_bus) && (is_lws_id || is_imu_id || is_dti_eligible)) {
         if (electronic_diff_can_process_rx(&diff_cfg, f.id, f.extended != 0u, f.data, f.dlc, f.timestamp_ms,
                                            &state_.diff_lws, &state_.diff_imu,
                                            &state_.diff_inv_left, &state_.diff_inv_right)) {
             if (is_inv_bus) {
-                // Only update legacy inverter mirrors on left-inverter ERPM frame (0x20)
                 uint8_t pkt_id = 0, node_id = 0;
                 electronic_diff_can_parse_dti_id(&diff_cfg, f.id, &pkt_id, &node_id);
-                if (node_id == diff_cfg.can.dti_left_node_id && pkt_id == diff_cfg.can.dti_pkt_telemetry_erpm) {
+                if (node_id == diff_cfg.can.dti_left_node_id &&
+                    (pkt_id == diff_cfg.can.dti_pkt_telemetry_erpm ||
+                     pkt_id == diff_cfg.can.dti_pkt_telemetry_overview)) {
                     state_.last_inv_tick = f.timestamp_ms;
-                    state_.inv_dc_bus_V = static_cast<std::uint16_t>(state_.diff_inv_left.input_voltage_v);
                     state_.inv_rpm = state_.diff_inv_left.erpm;
                     state_.last_vconfig_tick = f.timestamp_ms;
                     state_.last_inv_s4_tick = f.timestamp_ms;
+                } else if (node_id == diff_cfg.can.dti_left_node_id &&
+                           pkt_id == diff_cfg.can.dti_pkt_telemetry_current) {
+                    state_.inv_dc_bus_V = static_cast<std::uint16_t>(state_.diff_inv_left.input_voltage_v);
+                    state_.last_vconfig_tick = f.timestamp_ms;
                 }
             }
             return true;
