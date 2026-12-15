@@ -26,9 +26,6 @@ void Controller::enter_(CtrlState s, uint32_t now_ms) noexcept {
     // R2D entry re-decides the mode from whichever trigger fires.
     if (s < CtrlState::R2dDelay || s == CtrlState::AmsError) {
         dv_latched_ = false;
-        ev_2_3_latched_ = false;
-        brake_cut_active_ = false;
-        brake_cut_since_ms_ = 0;
     }
 }
 
@@ -45,41 +42,20 @@ CtrlOutput Controller::step(const CtrlInputs& in, uint32_t now_ms) noexcept {
     if (torque < DeadbandLowPct) torque = 0;
     else if (torque > DeadbandHighPct) torque = 100;
 
-    // T.11.8.8 (formerly EV.2.3) Brake / APPS Plausibility Check:
-    // In manual driving (!dv_latched_), mechanical braking coincident with > 25% APPS
-    // pedal travel must immediately cut tractive power to 0, latched until APPS travel
-    // is released below 5% (deadband).
-    // In autonomous driving (dv_latched_), this is bypassed because the EBS holds hard
-    // braking while vehicle is controlled by autonomous pipeline.
-    // Brake / APPS Plausibility Check (with 100 ms persistence window):
-    // In manual driving (!dv_latched_), mechanical braking coincident with > 25% APPS
-    // must persist for >= 100 ms before latching a complete tractive cut.
-    // Momentary brake taps, curb bounces, and trail-braking transitions (< 100 ms)
-    // are ignored so the driver is never stranded mid-corner.
-    if (!dv_latched_) {
-        const bool brake_tripped = (torque > 25u && in.brake_raw > in.cal.brake_pressed);
-        if (brake_tripped) {
-            if (!brake_cut_active_) {
-                brake_cut_active_ = true;
-                brake_cut_since_ms_ = now_ms;
-            } else if (static_cast<uint32_t>(now_ms - brake_cut_since_ms_) >= 100u) {
-                ev_2_3_latched_ = true;
-            }
-        } else {
-            brake_cut_active_ = false;
-        }
+    // Note: Rule EV 2.3 (Brake pedal plausibility cut) was deleted in Formula Student rules.
+    // Mechanical braking coincident with APPS is intentionally allowed (left-foot braking /
+    // trail braking without cutting tractive power).
 
-        if (torque <= 5u) {
-            ev_2_3_latched_ = false;
-        }
-        if (ev_2_3_latched_) {
-            torque = 0;
-        }
-    }
-
-    // T.11.8.9 APPS disagreement, honouring the 100 ms persistence window.
+    // T.11.8.9 APPS disagreement & out-of-range high (short-to-VCC) check,
+    // honouring the 100 ms persistence window.
+    constexpr uint32_t AppsOorHighMargin = 300u;
+    const bool apps1_oor_high = (in.cal.apps1_max > in.cal.apps1_min) &&
+                                (in.apps1_raw > static_cast<uint32_t>(in.cal.apps1_max) + AppsOorHighMargin);
+    const bool apps2_oor_high = (in.cal.apps2_max > in.cal.apps2_min) &&
+                                (in.apps2_raw > static_cast<uint32_t>(in.cal.apps2_max) + AppsOorHighMargin);
     const int diff = static_cast<int>(a1) - static_cast<int>(a2);
-    const bool disagree = (diff < 0 ? -diff : diff) > static_cast<int>(AppsDisagreePct);
+    const bool disagree = apps1_oor_high || apps2_oor_high ||
+                          ((diff < 0 ? -diff : diff) > static_cast<int>(AppsDisagreePct));
     if (disagree) {
         if (!apps_disagree_active_) {
             apps_disagree_active_ = true;

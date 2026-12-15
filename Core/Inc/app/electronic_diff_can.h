@@ -33,6 +33,8 @@ typedef struct {
     float    steering_angle_deg;       /**< Decoded steering wheel angle in degrees [deg] */
     float    steering_angle_rad;       /**< Decoded steering wheel angle in radians [rad] */
     float    steering_speed_deg_s;     /**< Steering angular velocity [deg/s] */
+    float    steering_speed_rad_s;     /**< Signed steering wheel angular velocity [rad/s] (positive = left) */
+    float    last_steering_angle_rad;  /**< Previous steering wheel angle for direction detection [rad] */
     uint8_t  status_code;              /**< Sensor health / calibration status code */
     bool     valid;                    /**< True if message healthy and checksum/status ok */
     uint32_t last_rx_timestamp_ms;     /**< System timestamp of last received frame */
@@ -57,12 +59,16 @@ typedef struct {
     float    mech_rpm;                 /**< Mechanical motor shaft RPM = ERPM / pole_pairs */
     float    wheel_speed_rads;         /**< Wheel angular velocity [rad/s] = (mech_rpm * 2*pi/60) / G */
     float    duty_cycle_pct;           /**< Controller duty cycle [-100.0% to +100.0%] */
-    float    input_voltage_v;          /**< Inverter DC-link input voltage [V] */
-    float    ac_current_apk;           /**< Inverter AC phase current [Apk] (Packet 0x21) */
-    float    dc_current_a;             /**< Inverter DC bus current [A] (Packet 0x21) */
+    float    input_voltage_v;          /**< Inverter DC-link input voltage [V] (Packet 0x21 V27) */
+    float    ac_current_apk;           /**< Inverter AC phase current [Apk] (Packet 0x23 V27) */
+    float    dc_current_a;             /**< Inverter DC bus current [A] (Packet 0x21 V27) */
+    float    dc_power_w;               /**< Inverter DC bus power [W] (Packet 0x21 V27) */
+    float    motor_torque_nm;          /**< Reported motor torque [Nm] (Packet 0x29 V27) */
+    float    available_torque_nm;      /**< Available motor torque [Nm] (Packet 0x29 V27) */
     float    controller_temp_c;        /**< Inverter semiconductor temperature [degC] */
     float    motor_temp_c;             /**< Motor temperature [degC] */
-    uint8_t  fault_code;               /**< Inverter fault code (0 = NO FAULTS) */
+    uint8_t  map_version;              /**< CAN2 map version reported in 0x22[4] (27 for FW 7.40) */
+    uint8_t  fault_code;               /**< Inverter fault code (0 = NO FAULTS, 0x23[6] / 0x24[6] V27) */
     bool     drive_enabled;            /**< Reported drive enable status */
     bool     valid;                    /**< True if telemetry is within timeout */
     uint32_t last_rx_timestamp_ms;     /**< System timestamp of last received frame */

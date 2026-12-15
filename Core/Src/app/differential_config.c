@@ -33,6 +33,10 @@ DiffConfig diff_config_get_default(void) {
     /* Roll stiffness: 733 / (1013 + 733) = 0.4198167 */
     cfg.vehicle.rear_roll_stiffness_ratio = 0.4198167f;
     cfg.vehicle.road_friction_coeff       = 1.350f;
+    /* Manual vs Autonomous mode control and steering feedforward */
+    cfg.vehicle.enable_party_mode_in_manual = true; /* PartyMode is default in both manual and DV */
+    cfg.vehicle.k_steer_speed_feedforward   = 3.50f; /* Feedforward gain [Nm / (rad/s)] */
+    cfg.vehicle.max_steer_speed_delta_nm    = 5.00f; /* Max dynamic steering rate bias [Nm] */
 
     /* PID controller gains:
      * Dimensioned for vehicle chassis yaw moment M_z [Nm].
@@ -83,7 +87,7 @@ DiffConfig diff_config_get_default(void) {
     /* Timeout and debouncing */
     cfg.timeouts.imu_timeout_ms           = 50;
     cfg.timeouts.steer_timeout_ms         = 100;
-    cfg.timeouts.inverter_timeout_ms      = 100;
+    cfg.timeouts.inverter_timeout_ms      = 150;
     cfg.timeouts.mode_debounce_ms         = 150;
 
     /* CAN identification and addressing */
@@ -98,6 +102,9 @@ DiffConfig diff_config_get_default(void) {
     cfg.can.dti_pkt_telemetry_erpm        = 0x20;
     cfg.can.dti_pkt_telemetry_current     = 0x21;
     cfg.can.dti_pkt_telemetry_temp        = 0x22;
+    cfg.can.dti_pkt_telemetry_motor_curr  = 0x23;
+    cfg.can.dti_pkt_telemetry_status      = 0x24;
+    cfg.can.dti_pkt_telemetry_overview    = 0x29;
 
     return cfg;
 }

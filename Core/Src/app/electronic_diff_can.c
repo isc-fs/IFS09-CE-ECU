@@ -19,6 +19,15 @@ static int16_t read_be16_signed(const uint8_t* p) {
     return (int16_t)((((uint16_t)p[0]) << 8) | ((uint16_t)p[1]));
 }
 
+static uint16_t read_be16_unsigned(const uint8_t* p) {
+    return (uint16_t)((((uint16_t)p[0]) << 8) | ((uint16_t)p[1]));
+}
+
+static void update_wheel_speed_from_mech_rpm(const DiffConfig* cfg, DtiInverterState* inv) {
+    const float g = (cfg->vehicle.gear_ratio > 0.01f) ? cfg->vehicle.gear_ratio : 13.0f;
+    inv->wheel_speed_rads = ((inv->mech_rpm * 2.0f * (float)M_PI) / 60.0f) / g;
+}
+
 static int32_t read_be32_signed(const uint8_t* p) {
     return (int32_t)((((uint32_t)p[0]) << 24) |
                      (((uint32_t)p[1]) << 16) |
@@ -153,6 +162,21 @@ bool electronic_diff_can_process_rx(const DiffConfig* cfg,
             const bool angle_valid = (raw_angle != 0x7FFF);
 
             lws->valid = ok && cal && trim && angle_valid;
+            if (lws->valid) {
+                const float angle_delta = lws->steering_angle_rad - lws->last_steering_angle_rad;
+                float dir = 0.0f;
+                if (angle_delta > 1e-4f) {
+                    dir = 1.0f;
+                } else if (angle_delta < -1e-4f) {
+                    dir = -1.0f;
+                } else if (fabsf(lws->steering_angle_rad) > 1e-3f) {
+                    dir = (lws->steering_angle_rad >= 0.0f) ? 1.0f : -1.0f;
+                }
+                lws->steering_speed_rad_s = dir * (lws->steering_speed_deg_s * DEG_TO_RAD);
+                lws->last_steering_angle_rad = lws->steering_angle_rad;
+            } else {
+                lws->steering_speed_rad_s = 0.0f;
+            }
             lws->last_rx_timestamp_ms = now_ms;
             return true;
         } else {
@@ -166,6 +190,8 @@ bool electronic_diff_can_process_rx(const DiffConfig* cfg,
 
             lws->status_code = (dlc >= 5) ? data[4] : 0x00;
             lws->valid = true;
+            lws->steering_speed_rad_s = lws->steering_speed_deg_s * DEG_TO_RAD;
+            lws->last_steering_angle_rad = lws->steering_angle_rad;
             lws->last_rx_timestamp_ms = now_ms;
             return true;
         }
@@ -208,49 +234,81 @@ bool electronic_diff_can_process_rx(const DiffConfig* cfg,
     }
 
     if (target_inv != NULL) {
-        if (pkt_id == cfg->can.dti_pkt_telemetry_erpm && dlc >= 8) {
-            /* Packet 0x20: ERPM (bytes 0-3), Duty (bytes 4-5), Input Voltage (bytes 6-7) */
+        if (pkt_id == cfg->can.dti_pkt_telemetry_erpm && dlc >= 6) {
+            /* Packet 0x20 (V27 Motion): ERPM (0-3), Duty (4-5), Unused (6), Counter (7) */
             target_inv->erpm = read_be32_signed(&data[0]);
-            const float p = (cfg->vehicle.motor_pole_pairs > 0) ? (float)cfg->vehicle.motor_pole_pairs : 4.0f;
-            target_inv->mech_rpm = ((float)target_inv->erpm) / p;
-
-            const float g = (cfg->vehicle.gear_ratio > 0.01f) ? cfg->vehicle.gear_ratio : 13.0f;
-            /* Wheel rad/s = (mech_rpm * 2*pi / 60) / G */
-            target_inv->wheel_speed_rads = ((target_inv->mech_rpm * 2.0f * M_PI) / 60.0f) / g;
+            const float pole_pairs = (cfg->vehicle.motor_pole_pairs > 0) ? (float)cfg->vehicle.motor_pole_pairs : 4.0f;
+            target_inv->mech_rpm = ((float)target_inv->erpm) / pole_pairs;
+            update_wheel_speed_from_mech_rpm(cfg, target_inv);
 
             const int16_t raw_duty = read_be16_signed(&data[4]);
             target_inv->duty_cycle_pct = ((float)raw_duty) * 0.1f;
-
-            const int16_t raw_vbus = read_be16_signed(&data[6]);
-            target_inv->input_voltage_v = (float)raw_vbus;
 
             target_inv->valid = true;
             target_inv->last_rx_timestamp_ms = now_ms;
             target_inv->erpm_valid = true;
             target_inv->last_erpm_timestamp_ms = now_ms;
             return true;
-        } else if (pkt_id == cfg->can.dti_pkt_telemetry_current && dlc >= 4) {
-            /* Packet 0x21: AC Current (0-1), DC Current (2-3) */
-            const int16_t raw_ac = read_be16_signed(&data[0]);
-            target_inv->ac_current_apk = ((float)raw_ac) * 0.1f;
+        } else if (pkt_id == cfg->can.dti_pkt_telemetry_current && dlc >= 6) {
+            /* Packet 0x21 (V27 Voltage, current, power): DC V (u16 0.1V), DC I (i16 0.1A), DC P (i16 1W) */
+            const uint16_t raw_vbus = read_be16_unsigned(&data[0]);
+            target_inv->input_voltage_v = ((float)raw_vbus) * 0.1f;
 
             const int16_t raw_dc = read_be16_signed(&data[2]);
             target_inv->dc_current_a = ((float)raw_dc) * 0.1f;
+
+            const int16_t raw_pwr = read_be16_signed(&data[4]);
+            target_inv->dc_power_w = (float)raw_pwr;
 
             target_inv->valid = true;
             target_inv->last_rx_timestamp_ms = now_ms;
             return true;
         } else if (pkt_id == cfg->can.dti_pkt_telemetry_temp && dlc >= 5) {
-            /* Packet 0x22: CTLR Temp (0-1), Motor Temp (2-3), Fault Code (4) */
+            /* Packet 0x22 (V27 Temperatures): Inv Temp (0-1), Motor Temp (2-3), Map Version (4 = 27) */
             const int16_t raw_t_ctrl = read_be16_signed(&data[0]);
             target_inv->controller_temp_c = ((float)raw_t_ctrl) * 0.1f;
 
             const int16_t raw_t_mot = read_be16_signed(&data[2]);
             target_inv->motor_temp_c = ((float)raw_t_mot) * 0.1f;
 
-            target_inv->fault_code = data[4];
+            target_inv->map_version = data[4];
             target_inv->valid = true;
             target_inv->last_rx_timestamp_ms = now_ms;
+            return true;
+        } else if (pkt_id == cfg->can.dti_pkt_telemetry_motor_curr && dlc >= 7) {
+            /* Packet 0x23 (V27 Motor currents): Id (0-1), Iq (2-3), AC Current (4-5), Fault Code (6) */
+            const int16_t raw_ac = read_be16_signed(&data[4]);
+            target_inv->ac_current_apk = ((float)raw_ac) * 0.1f;
+
+            target_inv->fault_code = data[6];
+            target_inv->valid = true;
+            target_inv->last_rx_timestamp_ms = now_ms;
+            return true;
+        } else if (pkt_id == cfg->can.dti_pkt_telemetry_status && dlc >= 7) {
+            /* Packet 0x24 (V27 Inputs & status): Drive Enable (3), Fault Code (6) */
+            target_inv->drive_enabled = (data[3] != 0);
+            target_inv->fault_code = data[6];
+            target_inv->valid = true;
+            target_inv->last_rx_timestamp_ms = now_ms;
+            return true;
+        } else if (pkt_id == cfg->can.dti_pkt_telemetry_overview && dlc >= 7) {
+            /* Packet 0x29 (V27 Overview @ 10 ms): Mech RPM (0-1), Torque (2-3), Avail Torque (4-5), Status (6) */
+            const int16_t raw_rpm = read_be16_signed(&data[0]);
+            target_inv->mech_rpm = (float)raw_rpm;
+            const float pole_pairs = (cfg->vehicle.motor_pole_pairs > 0) ? (float)cfg->vehicle.motor_pole_pairs : 4.0f;
+            target_inv->erpm = (int32_t)roundf(target_inv->mech_rpm * pole_pairs);
+            update_wheel_speed_from_mech_rpm(cfg, target_inv);
+
+            const int16_t raw_trq = read_be16_signed(&data[2]);
+            target_inv->motor_torque_nm = ((float)raw_trq) * 0.1f;
+
+            const int16_t raw_avail = read_be16_signed(&data[4]);
+            target_inv->available_torque_nm = ((float)raw_avail) * 0.1f;
+
+            target_inv->valid = true;
+            target_inv->last_rx_timestamp_ms = now_ms;
+            target_inv->erpm_valid = true;
+            target_inv->last_erpm_timestamp_ms = now_ms;
             return true;
         }
     }
